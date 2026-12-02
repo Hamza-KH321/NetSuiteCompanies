@@ -7,6 +7,17 @@
 define(['N/record', 'N/search', 'N/log'],
     function (record, search, log) {
 
+        function isNullObject(obj) {
+            try {
+                if (obj == null) {
+                    return true;
+                }
+                return String(obj).indexOf('ScriptNullObject') != -1;
+            } catch (err) {
+                return false;
+            }
+        }
+
         function getErrorMessage(e) {
             try {
 
@@ -16,6 +27,10 @@ define(['N/record', 'N/search', 'N/log'],
 
                 if (typeof e == 'string') {
                     return e;
+                }
+
+                if (isNullObject(e)) {
+                    return 'NetSuite returned a null object (a record, subrecord or field was not available)';
                 }
 
                 if (e.message && typeof e.message == 'string') {
@@ -40,14 +55,16 @@ define(['N/record', 'N/search', 'N/log'],
         }
 
         function onRequest(context) {
+
+            var currentErrorItem = {
+                sku: '',
+                productName: ''
+            };
+
+            var soNumber = '';
+            var currentStep = 'Init';
+
             try {
-
-                var currentErrorItem = {
-                    sku: '',
-                    productName: ''
-                };
-
-                var soNumber = '';
 
                 log.debug('START', 'Suitelet Triggered');
 
@@ -62,9 +79,11 @@ define(['N/record', 'N/search', 'N/log'],
                 var body = context.request.body;
                 log.debug('Request Body', body);
 
+                currentStep = 'Parse Request Body';
+
                 var requestData = JSON.parse(body);
 
-                var soNumber = requestData.soNumber;
+                soNumber = requestData.soNumber;
                 var items = requestData.items;
 
                 if (!soNumber || !items || !items.length) {
@@ -74,6 +93,8 @@ define(['N/record', 'N/search', 'N/log'],
                 // =====================================
                 // Map Item Name → Internal ID
                 // =====================================
+
+                currentStep = 'Map Item Names';
 
                 var itemNameToIdMap = {};
                 var itemDisplayNameMap = {};
@@ -117,13 +138,15 @@ define(['N/record', 'N/search', 'N/log'],
                     // log.debug('Item Map', itemNameToIdMap);
 
                 } catch (e) {
-                    log.error('Item Mapping Error', e);
+                    log.error('Item Mapping Error', getErrorMessage(e));
                     throw e;
                 }
 
                 // =====================================
                 // Get Sales Order Internal ID
                 // =====================================
+
+                currentStep = 'Find Sales Order';
 
                 var soSearch = search.create({
                     type: search.Type.SALES_ORDER,
@@ -144,6 +167,8 @@ define(['N/record', 'N/search', 'N/log'],
                 // Transform SO → Item Fulfillment
                 // =====================================
 
+                currentStep = 'Transform SO to Item Fulfillment';
+
                 var ifRecord = record.transform({
                     fromType: record.Type.SALES_ORDER,
                     fromId: soId,
@@ -161,6 +186,8 @@ define(['N/record', 'N/search', 'N/log'],
                 // =====================================
                 // Collect All Lots
                 // =====================================
+
+                currentStep = 'Collect Lot Numbers';
 
                 var allLotNumbers = [];
 
@@ -199,8 +226,10 @@ define(['N/record', 'N/search', 'N/log'],
                 }
 
                 // =====================================
-                // Lot Search (FIXED)
+                // Lot Search
                 // =====================================
+
+                currentStep = 'Lot Search';
 
                 var lotMap = {};
 
@@ -262,7 +291,7 @@ define(['N/record', 'N/search', 'N/log'],
                             return true;
 
                         } catch (innerErr) {
-                            log.error('Lot Mapping Error', innerErr);
+                            log.error('Lot Mapping Error', getErrorMessage(innerErr));
                             return true;
                         }
                     });
@@ -274,10 +303,14 @@ define(['N/record', 'N/search', 'N/log'],
                 // Process Lines
                 // =====================================
 
+                currentStep = 'Process Lines';
+
                 var lineCount = ifRecord.getLineCount({ sublistId: 'item' });
                 // log.debug('IF Line Count', lineCount);
 
                 for (var i = 0; i < lineCount; i++) {
+
+                    currentStep = 'Select Line ' + i;
 
                     ifRecord.selectLine({
                         sublistId: 'item',
@@ -333,6 +366,8 @@ define(['N/record', 'N/search', 'N/log'],
 
                     log.debug('Current Fulfillment Item', currentErrorItem);
 
+                    currentStep = 'Set Fulfill Flag / Quantity (line ' + i + ')';
+
                     ifRecord.setCurrentSublistValue({
                         sublistId: 'item',
                         fieldId: 'itemreceive',
@@ -349,10 +384,19 @@ define(['N/record', 'N/search', 'N/log'],
 
                     if (inventoryList && inventoryList.length) {
 
+                        currentStep = 'Get Inventory Detail Subrecord (line ' + i + ')';
+
                         var inventoryDetail = ifRecord.getCurrentSublistSubrecord({
                             sublistId: 'item',
                             fieldId: 'inventorydetail'
                         });
+
+                        if (isNullObject(inventoryDetail)) {
+                            throw 'Inventory Detail is not available for item ' + jsonItem.item +
+                            ' | Location: ' + (locationId || 'EMPTY') +
+                            ' | Line Qty: ' + ifRecord.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' }) +
+                            ' | Check that the item is lot-numbered, the SO line is still fulfillable, and the line has a location';
+                        }
 
                         for (var k = 0; k < inventoryList.length; k++) {
 
@@ -388,6 +432,8 @@ define(['N/record', 'N/search', 'N/log'],
                                 lotInfo.quantityAvailable;
                             }
 
+                            currentStep = 'Assign Lot ' + lotNumber + ' (line ' + i + ')';
+
                             inventoryDetail.selectNewLine({
                                 sublistId: 'inventoryassignment'
                             });
@@ -411,6 +457,8 @@ define(['N/record', 'N/search', 'N/log'],
                             // log.debug('Inventory Assigned', lotNumber);
                         }
                     }
+
+                    currentStep = 'Commit Item Line ' + i;
 
                     try {
 
@@ -443,7 +491,7 @@ define(['N/record', 'N/search', 'N/log'],
                             locationId: locationId,
                             inventory: inventoryList,
                             errorName: commitError.name,
-                            errorMessage: commitError.message
+                            errorMessage: getErrorMessage(commitError)
                         });
 
                         throw 'Unable to fulfill item ' +
@@ -455,13 +503,15 @@ define(['N/record', 'N/search', 'N/log'],
                         ' | Inventory: ' +
                         JSON.stringify(inventoryList) +
                         ' | NetSuite Error: ' +
-                        commitError.message;
+                        getErrorMessage(commitError);
                     }
                 }
 
                 // =====================================
                 // Save
                 // =====================================
+
+                currentStep = 'Save Item Fulfillment';
 
                 var ifId = ifRecord.save({
                     enableSourcing: true,
@@ -475,8 +525,6 @@ define(['N/record', 'N/search', 'N/log'],
                     fulfillmentId: ifId
                 }));
 
-
-
             } catch (e) {
 
                 var errorMessage = getErrorMessage(e);
@@ -485,7 +533,8 @@ define(['N/record', 'N/search', 'N/log'],
                     salesOrder: soNumber || 'N/A',
                     sku: currentErrorItem.sku || 'N/A',
                     productName: currentErrorItem.productName || 'N/A',
-                    errorName: e && e.name ? String(e.name) : 'UNKNOWN',
+                    step: currentStep,
+                    errorName: e && !isNullObject(e) && e.name ? String(e.name) : 'UNKNOWN',
                     errorMessage: errorMessage
                 };
 
@@ -499,12 +548,10 @@ define(['N/record', 'N/search', 'N/log'],
                     errors: [{
                         sku: errorDetails.sku,
                         productName: errorDetails.productName,
-                        reason: errorMessage
+                        reason: errorMessage + ' [Step: ' + currentStep + ']'
                     }]
                 }));
             }
-
-
         }
 
         return {

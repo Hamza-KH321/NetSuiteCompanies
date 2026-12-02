@@ -1,6 +1,7 @@
 /**
  * @NApiVersion 2.1
  * @NScriptType UserEventScript
+ * @fileName UE || Send IF XML
  * @NModuleScope SameAccount
  */
 define(['N/record', 'N/search', 'N/file', 'N/render', 'N/https', 'N/log'],
@@ -32,10 +33,10 @@ define(['N/record', 'N/search', 'N/file', 'N/render', 'N/https', 'N/log'],
                 }
 
                 const transferOrderLocation = transferOrder.getValue('location');
-                if (transferOrderLocation != 9) {
-                    log.debug('INFO', `Skipped — Transfer Order location is not VAN WH-Jeddah. Found: ${transferOrderLocation}`);
-                    return;
-                }
+                // if (transferOrderLocation != 9) {
+                //     log.debug('INFO', `Skipped — Transfer Order location is not VAN WH-Jeddah. Found: ${transferOrderLocation}`);
+                //     return;
+                // }
 
                 const shipStatus = fulfillment.getValue('shipstatus');
                 if (shipStatus !== 'C') {
