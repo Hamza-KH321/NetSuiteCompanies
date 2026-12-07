@@ -388,7 +388,7 @@ define(['N/record', 'N/search', 'N/log'], function (record, search, log) {
 
     // =========================
     // LOT MAP (item internal id + lot number -> inventory number internal id)
-    // Lot numbers are only unique per item, so the item and source location are part of the search
+    // Uses inventory balance so only lots with available stock in the source location are returned
     // =========================
     function getLotMap(items, itemMap, fromLocation) {
         try {
@@ -408,32 +408,62 @@ define(['N/record', 'N/search', 'N/log'], function (record, search, log) {
                 for (var j = 0; j < batches.length; j++) {
 
                     var lot = batches[j].lot.toString();
+                    var neededQty = Number(batches[j].quantity);
                     var key = itemInternalId + '_' + lot;
 
                     if (map[key]) {
                         continue;
                     }
 
-                    var lotSearch = search.create({
-                        type: 'inventorynumber',
+                    var balSearch = search.create({
+                        type: 'inventorybalance',
                         filters: [
                             ['item', 'anyof', itemInternalId],
                             'AND',
-                            ['inventorynumber', 'is', lot],
+                            ['location', 'anyof', fromLocation],
                             'AND',
-                            ['location', 'anyof', fromLocation]
+                            ['inventorynumber.inventorynumber', 'is', lot]
                         ],
-                        columns: ['internalid', 'inventorynumber']
+                        columns: [
+                            search.createColumn({ name: 'inventorynumber' }),
+                            search.createColumn({ name: 'onhand' }),
+                            search.createColumn({ name: 'available' })
+                        ]
                     });
 
-                    var res = lotSearch.run().getRange({ start: 0, end: 1 });
+                    var res = balSearch.run().getRange({ start: 0, end: 10 });
+
+                    log.debug('Lot Balance Rows', {
+                        key: key,
+                        neededQty: neededQty,
+                        rows: res.map(function (r) {
+                            return {
+                                inventoryNumberId: r.getValue('inventorynumber'),
+                                onhand: r.getValue('onhand'),
+                                available: r.getValue('available')
+                            };
+                        })
+                    });
 
                     if (!res || res.length == 0) {
-                        log.error('Lot Missing In Result', key);
-                        throw 'Lot ' + lot + ' not found for item ' + items[i].item + ' in location ' + fromLocation;
+                        throw 'Lot ' + lot + ' has no stock for item ' + items[i].item + ' in location ' + fromLocation;
                     }
 
-                    map[key] = res[0].getValue('internalid');
+                    var found = null;
+
+                    for (var r = 0; r < res.length; r++) {
+                        if (Number(res[r].getValue('available')) >= neededQty) {
+                            found = res[r].getValue('inventorynumber');
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        throw 'Lot ' + lot + ' for item ' + items[i].item + ' has only ' + res[0].getValue('available') +
+                        ' available in location ' + fromLocation + ', needed ' + neededQty;
+                    }
+
+                    map[key] = found;
                 }
             }
 
