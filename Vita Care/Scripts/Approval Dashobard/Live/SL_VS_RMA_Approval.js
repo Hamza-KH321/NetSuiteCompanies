@@ -33,12 +33,19 @@ define(['N/log', 'N/runtime', 'N/workflow', 'N/search'], function (log, runtime,
         'Non Wasfati ASM Riyadh': {
             users: {
                 502116: {
-                    approve: 'workflowaction2294', reject: 'workflowaction2295',
-                    regionRule: { notEquals: '2' }   // not Eastern
+                    approve: 'workflowaction2294',
+                    reject: 'workflowaction2295',
+                    regionRule: { notEquals: '2' }
+                },
+                304190: {
+                    approve: 'workflowaction2294',
+                    reject: 'workflowaction2295',
+                    regionRule: { notEquals: '2' }
                 },
                 190893: {
-                    approve: 'workflowaction2296', reject: 'workflowaction2297',
-                    regionRule: { equals: '2' }      // Eastern only
+                    approve: 'workflowaction2296',
+                    reject: 'workflowaction2297',
+                    regionRule: { equals: '2' }
                 }
             }
         },
