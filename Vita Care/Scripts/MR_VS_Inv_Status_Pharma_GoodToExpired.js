@@ -117,6 +117,8 @@ define(['N/record', 'N/search', 'N/runtime', 'N/log'], function (record, search,
             statusChangeRecord.setValue({ fieldId: 'location', value: locationId });
             statusChangeRecord.setValue({ fieldId: 'revisedstatus', value: 5 }); // Expired
 
+            var validLines = 0;
+
             inventoryDetails.forEach(function (detail) {
 
                 if (!detail.item || !detail.available || !detail.internalId) {
@@ -127,18 +129,27 @@ define(['N/record', 'N/search', 'N/runtime', 'N/log'], function (record, search,
                     return;
                 }
 
-                var finalQty = parseFloat(detail.available) - parseFloat(detail.quantityOnOrder || 0);
+                var finalQty = parseFloat(detail.available);
 
                 log.debug('Final Quantity Calculation', {
-                    itemL: detail.item,
+                    item: detail.item,
+                    lot: detail.internalId,
                     available: detail.available,
                     quantityOnOrder: detail.quantityOnOrder,
                     finalQty: finalQty
                 });
 
+                // Quantity must be greater than 0, otherwise INVALID_FLD_VALUE is thrown
+                if (isNaN(finalQty) || finalQty <= 0) {
+                    log.audit({
+                        title: 'Line Skipped - Non Positive Quantity',
+                        details: 'Item: ' + detail.item + ', Lot: ' + detail.internalId + ', Final Qty: ' + finalQty
+                    });
+                    return;
+                }
+
                 statusChangeRecord.selectNewLine({ sublistId: 'inventory' });
                 statusChangeRecord.setCurrentSublistValue({ sublistId: 'inventory', fieldId: 'item', value: detail.item });
-
                 statusChangeRecord.setCurrentSublistValue({ sublistId: 'inventory', fieldId: 'quantity', value: finalQty });
 
                 var subrecord = statusChangeRecord.getCurrentSublistSubrecord({
@@ -148,12 +159,9 @@ define(['N/record', 'N/search', 'N/runtime', 'N/log'], function (record, search,
 
                 if (subrecord) {
                     subrecord.selectNewLine({ sublistId: 'inventoryassignment' });
-
                     subrecord.setCurrentSublistValue({ sublistId: 'inventoryassignment', fieldId: 'issueinventorynumber', value: detail.internalId });
                     subrecord.setCurrentSublistValue({ sublistId: 'inventoryassignment', fieldId: 'quantity', value: finalQty });
-
                     subrecord.commitLine({ sublistId: 'inventoryassignment' });
-
                 } else {
                     log.error({
                         title: 'Inventory Detail Subrecord Not Created',
@@ -162,11 +170,16 @@ define(['N/record', 'N/search', 'N/runtime', 'N/log'], function (record, search,
                 }
 
                 statusChangeRecord.commitLine({ sublistId: 'inventory' });
-
+                validLines++;
             });
 
+            if (validLines === 0) {
+                log.audit({ title: 'No Valid Lines', details: 'Nothing to save for Location: ' + locationId });
+                return;
+            }
+
             var recordId = statusChangeRecord.save();
-            log.audit({ title: 'Inventory Status Change Created', details: 'Record ID: ' + recordId });
+            log.audit({ title: 'Inventory Status Change Created', details: 'Record ID: ' + recordId + ', Lines: ' + validLines });
 
         } catch (error) {
             log.error({ title: 'Error in reduce function', details: error });
