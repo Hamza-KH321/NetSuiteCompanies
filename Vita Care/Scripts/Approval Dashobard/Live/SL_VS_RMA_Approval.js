@@ -71,9 +71,9 @@ define(['N/log', 'N/runtime', 'N/workflow', 'N/search'], function (log, runtime,
         },
         'BD Approval Jeddah': {
             users: {
-                146766: { approve: 'workflowaction2269', reject: 'workflowaction2270' },
-                425160: { approve: 'workflowaction2271', reject: 'workflowaction2272' },
-                421041: { approve: 'workflowaction2273', reject: 'workflowaction2274' }
+                146766: { approve: 'workflowaction2269', reject: 'workflowaction2270', soTypes: ['pharma', 'private label'] },
+                425160: { approve: 'workflowaction2271', reject: 'workflowaction2272', soTypes: ['non pharma'] },
+                421041: { approve: 'workflowaction2273', reject: 'workflowaction2274', soTypes: ['medical'] }
             }
         },
         'CS RMA leader Approval': {
@@ -113,6 +113,24 @@ define(['N/log', 'N/runtime', 'N/workflow', 'N/search'], function (log, runtime,
         return v ? String(v) : '';
     }
 
+    function getSoTypeText(recordId) {
+        var f = search.lookupFields({
+            type: 'returnauthorization',
+            id: recordId,
+            columns: ['custbody_so_type_vs']
+        });
+        var v = f.custbody_so_type_vs;
+        // list field returns [{ value: '3', text: 'Pharma' }] or []
+        if (Array.isArray(v)) return v.length ? String(v[0].text || '').trim().toLowerCase() : '';
+        return v ? String(v).trim().toLowerCase() : '';
+    }
+
+    // exact match only ('non pharma' must never match 'pharma')
+    function isSoTypeAllowed(userEntry, soTypeText) {
+        if (!userEntry || !userEntry.soTypes) return true;
+        return userEntry.soTypes.indexOf(soTypeText) !== -1;
+    }
+
     /* =====================================================
      * RESOLVE ACTION for a 373 (V2) record — mirrors
      * vendor approval's resolveAction(): no stateId is
@@ -133,6 +151,9 @@ define(['N/log', 'N/runtime', 'N/workflow', 'N/search'], function (log, runtime,
             if (!userEntry) return null;
 
             if (userEntry.regionRule && !isRegionAllowed(userEntry, getRegionText(recordId))) {
+                return null;
+            }
+            if (userEntry.soTypes && !isSoTypeAllowed(userEntry, getSoTypeText(recordId))) {
                 return null;
             }
             return userEntry[actionType] || null;
