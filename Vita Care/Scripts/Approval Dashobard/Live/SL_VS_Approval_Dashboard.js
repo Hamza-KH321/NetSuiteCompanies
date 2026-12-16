@@ -92,9 +92,10 @@ define(['N/file', 'N/search', 'N/log', 'N/render', 'N/runtime'], function (file,
         },
         'BD Approval Jeddah': {
             users: {
-                146766: { approve: 'workflowaction2269', reject: 'workflowaction2270' },
-                425160: { approve: 'workflowaction2271', reject: 'workflowaction2272' },
-                421041: { approve: 'workflowaction2273', reject: 'workflowaction2274' }
+                146766: { approve: 'workflowaction2269', reject: 'workflowaction2270', soTypes: ['pharma', 'private label'] },
+                414003: { approve: 'workflowaction2269', reject: 'workflowaction2270', soTypes: ['pharma', 'private label'] },
+                425160: { approve: 'workflowaction2271', reject: 'workflowaction2272', soTypes: ['non pharma'] },
+                421041: { approve: 'workflowaction2273', reject: 'workflowaction2274', soTypes: ['medical'] }
             }
         },
         'CS RMA leader Approval': {
@@ -125,19 +126,35 @@ define(['N/file', 'N/search', 'N/log', 'N/render', 'N/runtime'], function (file,
         return true;
     }
 
+    function normalizeSoType(text) {
+        return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    // exact match only ('non pharma' must never match 'pharma');
+    // soTypeText may hold several comma-separated values if the field is multi-select
+    function isSoTypeAllowed(userEntry, soTypeText) {
+        if (!userEntry || !userEntry.soTypes) return true;
+        var parts = String(soTypeText || '').split(',');
+        for (var i = 0; i < parts.length; i++) {
+            if (userEntry.soTypes.indexOf(normalizeSoType(parts[i])) !== -1) return true;
+        }
+        return false;
+    }
+
     /* =====================================================
      * VISIBILITY (which rows a user is allowed to SEE)
      * Admin (role 3) sees everything. Everyone else sees only
      * rows for levels they're named on (shared or per-user).
      * ===================================================== */
-    function isLevelVisibleToUser(levelName, userId, roleId, regionText) {
+    function isLevelVisibleToUser(levelName, userId, roleId, regionText, soTypeText) {
         var shared = RMA_V2_SHARED_LEVELS[levelName];
         if (shared) return shared.allowedUsers.indexOf(userId) !== -1;
 
         var perUser = RMA_V2_PERUSER_LEVELS[levelName];
         if (perUser) {
             if (!Object.prototype.hasOwnProperty.call(perUser.users, userId)) return false;
-            return isRegionAllowed(perUser.users[userId], regionText);
+            if (!isRegionAllowed(perUser.users[userId], regionText)) return false;
+            return isSoTypeAllowed(perUser.users[userId], soTypeText);
         }
         return false;
     }
@@ -209,7 +226,8 @@ define(['N/file', 'N/search', 'N/log', 'N/render', 'N/runtime'], function (file,
                     search.createColumn({ name: "currentstate", join: "workflow" }),
                     search.createColumn({ name: "workflow", join: "workflow" }),
                     search.createColumn({ name: "custbody_vs_current_rma_approval_state" }),
-                    search.createColumn({ name: "custbody_vs_region" })
+                    search.createColumn({ name: "custbody_vs_region" }),
+                    search.createColumn({ name: "custbody_so_type_vs" })
                 ]
             });
 
@@ -242,9 +260,15 @@ define(['N/file', 'N/search', 'N/log', 'N/render', 'N/runtime'], function (file,
                     } else if (String(workflowId) === RMA_V2_WORKFLOW_NUMERIC_ID) {
                         const levelName = result.getValue('custbody_vs_current_rma_approval_state');
                         const regionText = String(result.getValue('custbody_vs_region') || '');
+                        var soTypeRaw = result.getText({ name: 'custbody_so_type_vs' }) || result.getValue({ name: 'custbody_so_type_vs' }) || '';
+                        var soTypeText = normalizeSoType(soTypeRaw);
+
+                        if (levelName === 'BD Approval Jeddah') {
+                            log.debug('BD Approval Jeddah SO type', { rma: result.id, userId: userId, soTypeRaw: soTypeRaw, soTypeText: soTypeText });
+                        }
 
                         if (levelName && (RMA_V2_SHARED_LEVELS[levelName] || RMA_V2_PERUSER_LEVELS[levelName])) {
-                            include = isLevelVisibleToUser(levelName, userId, roleId, regionText);
+                            include = isLevelVisibleToUser(levelName, userId, roleId, regionText, soTypeText);
                         }
                         // 'Initial' or unknown/blank level names are never included
 

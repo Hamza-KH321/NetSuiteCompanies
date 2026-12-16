@@ -72,6 +72,7 @@ define(['N/log', 'N/runtime', 'N/workflow', 'N/search'], function (log, runtime,
         'BD Approval Jeddah': {
             users: {
                 146766: { approve: 'workflowaction2269', reject: 'workflowaction2270', soTypes: ['pharma', 'private label'] },
+                414003: { approve: 'workflowaction2269', reject: 'workflowaction2270', soTypes: ['pharma', 'private label'] },
                 425160: { approve: 'workflowaction2271', reject: 'workflowaction2272', soTypes: ['non pharma'] },
                 421041: { approve: 'workflowaction2273', reject: 'workflowaction2274', soTypes: ['medical'] }
             }
