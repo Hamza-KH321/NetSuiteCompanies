@@ -69,6 +69,14 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
                 if (request.Email && request.Email.trim() !== "") {
                     Case.setValue({ fieldId: 'email', value: request.Email });
                 }
+
+                // Company-specific email override (runs after the request email so it takes precedence)
+                var selectedCompanyId = Case.getValue({ fieldId: 'company' });
+                if (String(selectedCompanyId) === '55798') {
+                    Case.setValue({ fieldId: 'email', value: 'data.warehouse@ibrand.sa' });
+                    log.debug('Email Override', 'Company 55798 -> data.warehouse@ibrand.sa');
+                }
+
                 if (request.Phone) {
                     Case.setValue({ fieldId: 'phone', value: request.Phone });
                 }
