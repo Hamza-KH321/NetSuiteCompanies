@@ -32,6 +32,12 @@ define(['N/record', 'N/search', 'N/file', 'N/render', 'N/https', 'N/log'],
                     return;
                 }
 
+                var isConsignment = transferOrder.getValue('custbody_vs_consignment_to');
+                if (!isConsignment) {
+                    log.debug('INFO', 'Skipped: Consignment TO is not checked on the Transfer Order.');
+                    return false;
+                }
+
                 const transferOrderLocation = transferOrder.getValue('location');
                 // if (transferOrderLocation != 9) {
                 //     log.debug('INFO', `Skipped — Transfer Order location is not VAN WH-Jeddah. Found: ${transferOrderLocation}`);
@@ -141,7 +147,7 @@ define(['N/record', 'N/search', 'N/file', 'N/render', 'N/https', 'N/log'],
                             putaway_type: '',
                             expiry_date: expiry,
                             cust_field_1: '',
-                            lpn_lock_code: status,
+                            lpn_lock_code: '',//status,
                             uom: 'Piece'
                         });
                     }
