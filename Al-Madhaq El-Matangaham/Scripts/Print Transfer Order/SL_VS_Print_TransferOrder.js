@@ -17,12 +17,15 @@ define(['N/file', 'N/render', 'N/record', 'N/log'],
                     return;
                 }
 
-                const xmlFile = file.load({ id: 1264 });
+                const xmlFile = file.load({ id: 1532 }); // 1264
 
                 const renderer = render.create();
                 renderer.templateContent = xmlFile.getContents();
 
-                renderer.addRecord('record', record.load({ type: record.Type.TRANSFER_ORDER, id: recordId }));
+                renderer.addRecord('record', record.load({
+                    type: record.Type.TRANSFER_ORDER,
+                    id: recordId
+                }));
 
                 const pdfFile = renderer.renderAsPdf();
                 context.response.writeFile(pdfFile, true);
