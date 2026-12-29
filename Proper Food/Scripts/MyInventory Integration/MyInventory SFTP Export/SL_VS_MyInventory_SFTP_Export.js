@@ -4,15 +4,15 @@
  * @fileName SL || MyInventory SFTP Export
  */
 define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'],
-    (serverWidget, sftp, runtime, url, record, log) => {
+    function (serverWidget, sftp, runtime, url, record, log) {
 
-        const CONFIG = {
+        var CONFIG = {
             PARAM_SFTP_CONFIG: 'custscript_vs_myinv_sftp_config',
             CONFIG_RECORD: 'customrecord_vs_myinv_sftp_configuration',
             FILE_REGEX: /^PFR(\d{4})(\d{2})(\d{2})_(\d+)\.csv$/i
         };
 
-        const CLIENT_HTML = String.raw`
+        var CLIENT_HTML = String.raw`
 <style>
 .myi{font-family:"Open Sans",Arial,sans-serif;font-size:13px;color:#2b2b2b;max-width:1150px;margin:8px 0}
 .myi .row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:14px}
@@ -32,6 +32,7 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
 .myi table{border-collapse:collapse;width:100%}
 .myi th{background:#f1f4f7;text-align:left;padding:6px 8px;border-bottom:2px solid #d5dce2}
 .myi td{padding:5px 8px;border-bottom:1px solid #e6ebef}
+.myi th.ck,.myi td.ck{width:28px;text-align:center}
 .myi .st-ok{color:#1e8e3e;font-weight:600}.myi .st-error{color:#c62828;font-weight:600}.myi .st-loading{color:#125ab2;font-weight:600}.myi .st-pending{color:#8a96a1}
 .myi .tw{max-height:380px;overflow:auto;border:1px solid #e1e6ea;border-radius:4px;margin-top:10px}
 .myi .sum{margin-top:10px;font-weight:600}
@@ -42,13 +43,13 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
     <label for="myi_from">Date From</label><input type="date" id="myi_from">
     <label for="myi_to">Date To</label><input type="date" id="myi_to">
     <button class="pri" id="myi_go" type="button">Fetch Files</button>
-    <button class="ok" id="myi_dl" type="button" disabled>Download Excel</button>
+    <button class="ok" id="myi_dl" type="button" disabled>Download Selected (0)</button>
     <label><input type="checkbox" id="myi_auto" checked> Auto refresh every 5 seconds</label>
   </div>
   <div class="bar" id="myi_bar"><div class="fill" id="myi_fill"></div><div class="pct" id="myi_pct">0%</div></div>
   <div class="meta"><span id="myi_status">Select a date range and click Fetch Files.</span><span id="myi_next"></span></div>
   <div class="sum" id="myi_sum"></div>
-  <div class="tw"><table><thead><tr><th>File</th><th>File Date</th><th>Size (bytes)</th><th>Status</th><th>Rows</th></tr></thead><tbody id="myi_tbody"></tbody></table></div>
+  <div class="tw"><table><thead><tr><th class="ck"><input type="checkbox" id="myi_all" title="Select all loaded files"></th><th>File</th><th>File Date</th><th>Size (bytes)</th><th>Status</th><th>Rows</th></tr></thead><tbody id="myi_tbody"></tbody></table></div>
 </div>
 <script>
 (function () {
@@ -59,7 +60,7 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
   var TEXT_COLS = {18:1};
   var PERIOD_COL = 2;
   var COL_WIDTHS = {0:12.71, 3:10.29, 7:10.43, 9:10.29, 18:43.57, 22:10.29};
-  var S = {files:{}, list:[], from:'', to:'', busy:false, active:false, timer:null, left:5, total:0};
+  var S = {files:{}, list:[], sel:{}, from:'', to:'', busy:false, active:false, timer:null, left:5, total:0};
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
@@ -82,7 +83,7 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
 
   function parseCsv(text) {
     var out = [];
-    String(text).replace(/^﻿/, '').split(/\r?\n/).forEach(function (line) {
+    String(text).replace(/^\uFEFF/, '').split(/\r?\n/).forEach(function (line) {
       if (!line.trim()) { return; }
       var f = line.split(';'), row = [];
       for (var i = 0; i < NCOLS; i++) { row.push(convert(i, (f[i] || '').trim())); }
@@ -184,6 +185,29 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
       });
   }
 
+  /* ---------- selection helpers ---------- */
+  function isOk(name) { var c = S.files[name]; return !!(c && c.status === 'ok'); }
+
+  function selectedFiles() {
+    return S.list.filter(function (f) { return S.sel[f.name] && isOk(f.name); });
+  }
+
+  function syncSelectAll() {
+    var okFiles = S.list.filter(function (f) { return isOk(f.name); });
+    var selCount = selectedFiles().length;
+    var all = $('myi_all');
+    all.disabled = okFiles.length === 0;
+    all.checked = okFiles.length > 0 && selCount === okFiles.length;
+    all.indeterminate = selCount > 0 && selCount < okFiles.length;
+  }
+
+  function updateDownloadButton() {
+    var n = selectedFiles().length;
+    $('myi_dl').textContent = 'Download Selected (' + n + ')';
+    $('myi_dl').disabled = n === 0;
+    syncSelectAll();
+  }
+
   /* ---------- UI helpers ---------- */
   function setStatus(msg, isErr) { var e = $('myi_status'); e.className = isErr ? 'err' : ''; e.textContent = msg; }
 
@@ -202,17 +226,21 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
     $('myi_fill').style.width = pct + '%';
     $('myi_pct').textContent = total ? (c.done + ' / ' + total + ' files (' + pct + '%)') : '0%';
     $('myi_sum').textContent = total ? ('Files: ' + total + '   |   Loaded: ' + c.done + '   |   Failed: ' + c.err + '   |   Rows: ' + c.rows) : '';
-    $('myi_dl').disabled = c.rows === 0;
+    updateDownloadButton();
   }
 
   function renderTable() {
     var h = '';
     S.list.forEach(function (f) {
       var c = S.files[f.name] || {status: 'pending', rows: []};
-      h += '<tr><td>' + esc(f.name) + '</td><td>' + esc(f.date) + '</td><td>' + esc(f.size) + '</td><td class="st-' + c.status + '">' +
-        esc(c.status === 'error' ? ('error: ' + (c.msg || '')) : c.status) + '</td><td>' + (c.status === 'ok' ? c.rows.length : '') + '</td></tr>';
+      var ok = c.status === 'ok';
+      h += '<tr><td class="ck"><input type="checkbox" class="myi_sel" data-name="' + esc(f.name) + '"' +
+        (ok ? '' : ' disabled') + (ok && S.sel[f.name] ? ' checked' : '') + '></td>' +
+        '<td>' + esc(f.name) + '</td><td>' + esc(f.date) + '</td><td>' + esc(f.size) + '</td><td class="st-' + c.status + '">' +
+        esc(c.status === 'error' ? ('error: ' + (c.msg || '')) : c.status) + '</td><td>' + (ok ? c.rows.length : '') + '</td></tr>';
     });
     $('myi_tbody').innerHTML = h;
+    updateDownloadButton();
   }
 
   function setBusyBar(on) { $('myi_bar').className = on ? 'bar busy' : 'bar'; }
@@ -279,24 +307,30 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
     if (!from || !to) { setStatus('Please select both Date From and Date To.', true); return; }
     if (from > to) { setStatus('Date From cannot be after Date To.', true); return; }
     if (S.busy) { setStatus('Please wait for the current run to finish.', true); return; }
-    S.from = from; S.to = to; S.files = {}; S.list = []; S.active = true;
+    S.from = from; S.to = to; S.files = {}; S.list = []; S.sel = {}; S.active = true;
     updateBar(); renderTable();
     run(false);
   }
 
-  function download() {
-    var rows = [];
-    S.list.forEach(function (f) {
-      var c = S.files[f.name];
-      if (c && c.status === 'ok') { rows = rows.concat(c.rows); }
-    });
-    if (!rows.length) { setStatus('There is no data to download yet.', true); return; }
-    var blob = buildXlsxBlob(rows);
+  /* ---------- download: one Excel per selected file, original file name ---------- */
+  function saveBlob(blob, fileName) {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'PFR_' + S.from.replace(/-/g, '') + '_' + S.to.replace(/-/g, '') + '.xlsx';
+    a.download = fileName;
     document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1000);
+    setTimeout(function () { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1500);
+  }
+
+  function download() {
+    var files = selectedFiles();
+    if (!files.length) { setStatus('Select at least one loaded file to download.', true); return; }
+    files.forEach(function (f, i) {
+      setTimeout(function () {
+        var blob = buildXlsxBlob(S.files[f.name].rows);
+        saveBlob(blob, f.name.replace(/\.csv$/i, '.xlsx'));
+      }, i * 400);
+    });
+    setStatus('Downloading ' + files.length + ' file(s)...');
   }
 
   function init() {
@@ -305,6 +339,21 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
     $('myi_auto').addEventListener('change', function () {
       if (this.checked) { if (S.active && !S.busy) { scheduleRefresh(); } } else { stopTimer(); }
     });
+    $('myi_tbody').addEventListener('change', function (e) {
+      var t = e.target;
+      if (!t.classList || !t.classList.contains('myi_sel')) { return; }
+      var name = t.getAttribute('data-name');
+      if (t.checked) { S.sel[name] = true; } else { delete S.sel[name]; }
+      updateDownloadButton();
+    });
+    $('myi_all').addEventListener('change', function () {
+      var on = this.checked;
+      S.list.forEach(function (f) {
+        if (!isOk(f.name)) { return; }
+        if (on) { S.sel[f.name] = true; } else { delete S.sel[f.name]; }
+      });
+      renderTable();
+    });
   }
 
   window.__myi = {parseCsv: parseCsv, buildXlsxBlob: buildXlsxBlob, buildXlsxParts: buildXlsxParts, buildZip: buildZip, S: S, start: start, run: run, download: download};
@@ -312,33 +361,33 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
 })();
 </script>`;
 
-        const json = (ctx, obj) => {
+        function json(ctx, obj) {
             ctx.response.setHeader({ name: 'Content-Type', value: 'application/json' });
             ctx.response.write(JSON.stringify(obj));
-        };
+        }
 
-        const getSftpConfig = (configId) => {
-            const configRec = record.load({ type: CONFIG.CONFIG_RECORD, id: configId });
+        function getSftpConfig(configId) {
+            var configRec = record.load({ type: CONFIG.CONFIG_RECORD, id: configId });
             if (configRec.getValue({ fieldId: 'isinactive' })) { throw new Error('MyInventory SFTP configuration is inactive.'); }
-            const config = {
+            var config = {
                 host: String(configRec.getValue({ fieldId: 'custrecord_vs_myinv_sftp_host' }) || '').trim(),
                 port: Number(configRec.getValue({ fieldId: 'custrecord_vs_myinv_sftp_port' }) || 22),
                 username: String(configRec.getValue({ fieldId: 'custrecord_vs_myinv_sftp_username' }) || '').trim(),
                 directory: String(configRec.getValue({ fieldId: 'custrecord_vs_myinv_sftp_directory' }) || '').trim(),
                 hostKey: String(configRec.getValue({ fieldId: 'custrecord_vs_myinv_sftp_hostkey' }) || '').trim(),
-                passwordGuid: "custsecret_vs_sym_sftp_password_guid" // the password is stored in a NetSuite secret, not in the config record. The config record only has the GUID.
+                passwordGuid: 'custsecret_vs_sym_sftp_password_guid' // the password is stored in a NetSuite secret, not in the config record. The config record only has the GUID.
             };
             if (!config.host || !config.username || !config.directory || !config.hostKey || !config.passwordGuid) {
                 throw new Error('MyInventory SFTP configuration is missing host, username, directory, host key or password GUID. Check the configuration record selected on the Suitelet deployment.');
             }
             if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) { throw new Error('Invalid SFTP port.'); }
             return config;
-        };
+        }
 
-        const connect = () => {
-            const configId = runtime.getCurrentScript().getParameter({ name: CONFIG.PARAM_SFTP_CONFIG });
+        function connect() {
+            var configId = runtime.getCurrentScript().getParameter({ name: CONFIG.PARAM_SFTP_CONFIG });
             if (!configId) { throw new Error('Script parameter "' + CONFIG.PARAM_SFTP_CONFIG + '" is not set.'); }
-            const config = getSftpConfig(configId);
+            var config = getSftpConfig(configId);
             return sftp.createConnection({
                 url: config.host,
                 username: config.username,
@@ -347,26 +396,26 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
                 hostKey: config.hostKey,
                 passwordGuid: config.passwordGuid
             });
-        };
+        }
 
-        const dateToNumber = (s) => {
+        function dateToNumber(s) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) { throw new Error('Invalid date: ' + s); }
             return Number(s.replace(/-/g, ''));
-        };
+        }
 
-        const listFiles = (from, to) => {
-            const fromNum = dateToNumber(from);
-            const toNum = dateToNumber(to);
+        function listFiles(from, to) {
+            var fromNum = dateToNumber(from);
+            var toNum = dateToNumber(to);
             if (fromNum > toNum) { throw new Error('Date From cannot be after Date To.'); }
 
-            const connection = connect();
-            const entries = connection.list({ path: '.', sort: sftp.Sort.NAME }) || [];
-            const files = [];
-            entries.forEach((e) => {
+            var connection = connect();
+            var entries = connection.list({ path: '.', sort: sftp.Sort.NAME }) || [];
+            var files = [];
+            entries.forEach(function (e) {
                 if (e.directory) { return; }
-                const m = CONFIG.FILE_REGEX.exec(e.name);
+                var m = CONFIG.FILE_REGEX.exec(e.name);
                 if (!m) { return; }
-                const dateNum = Number(m[1] + m[2] + m[3]);
+                var dateNum = Number(m[1] + m[2] + m[3]);
                 if (dateNum < fromNum || dateNum > toNum) { return; }
                 files.push({
                     name: e.name,
@@ -376,28 +425,28 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
                     size: e.size
                 });
             });
-            files.sort((a, b) => (a.dateNum - b.dateNum) || (a.seq - b.seq));
+            files.sort(function (a, b) { return (a.dateNum - b.dateNum) || (a.seq - b.seq); });
             return files;
-        };
+        }
 
-        const readFile = (name) => {
+        function readFile(name) {
             if (!CONFIG.FILE_REGEX.test(name || '')) { throw new Error('Invalid file name.'); }
-            const connection = connect();
-            const downloaded = connection.download({ filename: name });
+            var connection = connect();
+            var downloaded = connection.download({ filename: name });
             return downloaded.getContents();
-        };
+        }
 
-        const mainPage = (ctx) => {
-            const script = runtime.getCurrentScript();
-            const base = url.resolveScript({ scriptId: script.id, deploymentId: script.deploymentId });
-            const form = serverWidget.createForm({ title: 'MyInventory - SFTP Files Export' });
-            const html = form.addField({ id: 'custpage_html', type: serverWidget.FieldType.INLINEHTML, label: ' ' });
+        function mainPage(ctx) {
+            var script = runtime.getCurrentScript();
+            var base = url.resolveScript({ scriptId: script.id, deploymentId: script.deploymentId });
+            var form = serverWidget.createForm({ title: 'MyInventory - SFTP Files Export' });
+            var html = form.addField({ id: 'custpage_html', type: serverWidget.FieldType.INLINEHTML, label: ' ' });
             html.defaultValue = CLIENT_HTML.split('__URL__').join(base);
             ctx.response.writePage(form);
-        };
+        }
 
-        const onRequest = (ctx) => {
-            const p = ctx.request.parameters;
+        function onRequest(ctx) {
+            var p = ctx.request.parameters;
             try {
                 if (p.action === 'list') { return json(ctx, { success: true, files: listFiles(p.from, p.to) }); }
                 if (p.action === 'file') { return json(ctx, { success: true, name: p.name, content: readFile(p.name) }); }
@@ -409,7 +458,7 @@ define(['N/ui/serverWidget', 'N/sftp', 'N/runtime', 'N/url', 'N/record', 'N/log'
                 }
                 ctx.response.write('Error: ' + (e.message || e));
             }
-        };
+        }
 
-        return { onRequest };
+        return { onRequest: onRequest };
     });
