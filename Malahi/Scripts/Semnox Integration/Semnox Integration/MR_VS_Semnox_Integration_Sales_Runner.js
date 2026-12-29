@@ -172,6 +172,7 @@ define(['N/sftp', 'N/file', 'N/record', 'N/search', 'N/log', 'N/runtime'],
                 invoice.setValue({ fieldId: 'entity', value: customerId });
                 invoice.setValue({ fieldId: 'customform', value: CUSTOM_FORM_ID });
                 invoice.setValue({ fieldId: 'location', value: locationId });
+                invoice.setValue({ fieldId: 'custbody_vs_sales_report', value: true });
                 invoice.setValue({ fieldId: 'trandate', value: toNsDate(rows[0].Trxdate) });
                 invoice.setValue({ fieldId: 'approvalstatus', value: 2 });
                 invoice.setValue({ fieldId: 'custbody_vs_semnox_transaction', value: true });

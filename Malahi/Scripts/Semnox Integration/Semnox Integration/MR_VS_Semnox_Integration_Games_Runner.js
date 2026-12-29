@@ -11,6 +11,7 @@ define(['N/sftp', 'N/record', 'N/search', 'N/format', 'N/runtime', 'N/log'],
             CUSTOM_FORM: 115,
             APPROVAL_STATUS_APPROVED: 2,
             SYSTEM_SEMNOX: 1,
+            TAX_CODE_ZERO: 7,                         // 0% tax code, applied to every invoice line
             ERROR_RECORD: 'customrecord_vs_semnox_errors',
             FILE_PREFIX: 'Malahi_Games_Report_',     // + DDMMYY + .csv
             FILE_EXT: '.csv',
@@ -377,6 +378,7 @@ define(['N/sftp', 'N/record', 'N/search', 'N/format', 'N/runtime', 'N/log'],
                 inv.setValue({ fieldId: 'location', value: data.locationId });
                 inv.setValue({ fieldId: 'approvalstatus', value: CONFIG.APPROVAL_STATUS_APPROVED });
                 inv.setValue({ fieldId: 'custbody_vs_semnox_transaction', value: true });
+                inv.setValue({ fieldId: 'custbody_vs_games_report', value: true });
                 inv.setValue({ fieldId: 'custbodyvs_system', value: CONFIG.SYSTEM_SEMNOX });
 
                 data.lines.forEach(function (l, i) {
@@ -385,6 +387,7 @@ define(['N/sftp', 'N/record', 'N/search', 'N/format', 'N/runtime', 'N/log'],
                     inv.setSublistValue({ sublistId: 'item', fieldId: 'quantity', line: i, value: l.quantity });
                     inv.setSublistValue({ sublistId: 'item', fieldId: 'rate', line: i, value: l.rate });
                     inv.setSublistValue({ sublistId: 'item', fieldId: 'amount', line: i, value: l.amount });
+                    inv.setSublistValue({ sublistId: 'item', fieldId: 'taxcode', line: i, value: CONFIG.TAX_CODE_ZERO });
                 });
 
                 var invId = inv.save({ enableSourcing: true, ignoreMandatoryFields: false });
