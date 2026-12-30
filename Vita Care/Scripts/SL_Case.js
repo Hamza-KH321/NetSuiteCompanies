@@ -1,10 +1,27 @@
 /**
  * @NApiVersion 2.1
  * @NScriptType Suitelet
- * @NModuleScope SameAccount
+ * @fileName SL_Create_Support_Case.js
  */
 define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
     function (record, search, log, file, https, encode) {
+
+        function parseBoolean(value) {
+            if (value === undefined || value === null || value === '') {
+                return false;
+            }
+            if (value === true || value === false) {
+                return value;
+            }
+            var str = String(value).trim().toLowerCase();
+            if (str === 'true') {
+                return true;
+            }
+            if (str === 'false') {
+                return false;
+            }
+            return null;
+        }
 
         function onRequest(context) {
             try {
@@ -15,7 +32,7 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
                     return context.response.write('wrong token');
                 }
 
-                let request;
+                var request;
                 try {
                     request = JSON.parse(context.request.body);
                 } catch (e) {
@@ -25,10 +42,30 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                 log.debug('Request Body', request);
 
-                let Case = record.create({ type: 'supportcase' });
+                // Source validation (Magento / Odoo) - exactly one must be true
+                var fromMagento = parseBoolean(request.custevent_vs_created_from_magento);
+                var fromOdoo = parseBoolean(request.custevent_vs_createdfromodoo);
+
+                if (fromMagento === null) {
+                    return context.response.write('custevent_vs_created_from_magento must be true or false');
+                }
+                if (fromOdoo === null) {
+                    return context.response.write('custevent_vs_createdfromodoo must be true or false');
+                }
+                if (fromMagento && fromOdoo) {
+                    return context.response.write('custevent_vs_created_from_magento and custevent_vs_createdfromodoo cannot both be true');
+                }
+                if (!fromMagento && !fromOdoo) {
+                    return context.response.write('One of custevent_vs_created_from_magento or custevent_vs_createdfromodoo must be true');
+                }
+
+                log.debug('Case Source', { fromMagento: fromMagento, fromOdoo: fromOdoo });
+
+                var Case = record.create({ type: 'supportcase' });
 
                 Case.setValue({ fieldId: 'customform', value: 310 }); // External Case
-                Case.setValue({ fieldId: 'custevent_vs_createdfromodoo', value: true });
+                Case.setValue({ fieldId: 'custevent_vs_created_from_magento', value: fromMagento });
+                Case.setValue({ fieldId: 'custevent_vs_createdfromodoo', value: fromOdoo });
                 Case.setValue({ fieldId: 'custevent7', value: false });
 
                 // Subject
@@ -39,7 +76,7 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                 // Customer by Name
                 if (request.hasOwnProperty('Name')) {
-                    let custResults = search.create({
+                    var custResults = search.create({
                         type: "customer",
                         filters: [["entityid", "is", request.Name]],
                         columns: [
@@ -53,7 +90,7 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                         Case.setValue({ fieldId: 'company', value: custResults[0].id });
 
-                        let customerRegion = custResults[0].getValue({ name: 'custentitycus_reg_id_001' });
+                        var customerRegion = custResults[0].getValue({ name: 'custentitycus_reg_id_001' });
                         log.debug('customerRegion', customerRegion);
                         if (customerRegion) {
                             Case.setValue({ fieldId: 'custevent_vs_customer_region', value: customerRegion });
@@ -105,17 +142,17 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
                 // Attachment
                 if (request.Attachment && request.Attachment.trim() !== "") {
                     try {
-                        let response = https.get({ url: request.Attachment });
+                        var response = https.get({ url: request.Attachment });
 
                         // Determine filename
-                        let fileName = 'Attachment_' + new Date().getTime();
-                        let urlParts = request.Attachment.split('/');
+                        var fileName = 'Attachment_' + new Date().getTime();
+                        var urlParts = request.Attachment.split('/');
                         if (urlParts.length > 0) {
                             fileName = urlParts[urlParts.length - 1];
                         }
-                        let fileExtension = fileName.split('.').pop().toLowerCase();
+                        var fileExtension = fileName.split('.').pop().toLowerCase();
 
-                        let fileType;
+                        var fileType;
                         switch (fileExtension) {
                             case 'jpg':
                             case 'jpeg': fileType = file.Type.JPGIMAGE; break;
@@ -131,19 +168,19 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
                         }
 
                         // Convert to base64
-                        let base64Contents = encode.convert({
+                        var base64Contents = encode.convert({
                             string: response.body,
                             inputEncoding: encode.Encoding.BASE_64,
                             outputEncoding: encode.Encoding.BASE_64
                         });
 
-                        let fileObj = file.create({
+                        var fileObj = file.create({
                             name: 'Attachment_' + new Date().getTime() + '.' + fileExtension,
                             fileType: fileType,
                             contents: base64Contents,
                             folder: 936619
                         });
-                        let fileId = fileObj.save();
+                        var fileId = fileObj.save();
 
                         // Save file reference
                         Case.setValue({ fieldId: 'custevent_vc_pmt_meth', value: fileId });
@@ -154,16 +191,16 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                 // Branch
                 if (request.custevent_vs_casebranch) {
-                    let branchInternalId = request.custevent_vs_casebranch;
+                    var branchInternalId = request.custevent_vs_casebranch;
                     Case.setValue({ fieldId: 'custevent_vs_casebranch', value: branchInternalId });
                 }
 
-                                // Invoice
+                // Invoice
                 if (request.InvoiceCode) {
                     try {
                         log.debug('Invoice Search', 'Searching InvoiceCode: ' + request.InvoiceCode);
 
-                        let invoiceResults = search.create({
+                        var invoiceResults = search.create({
                             type: search.Type.INVOICE,
                             filters: [
                                 ['tranid', 'is', request.InvoiceCode],
@@ -184,9 +221,9 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                         if (invoiceResults && invoiceResults.length > 0) {
 
-                            let invoiceInternalId = invoiceResults[0].id;
+                            var invoiceInternalId = invoiceResults[0].id;
 
-                            let invoiceLocation = invoiceResults[0].getValue({
+                            var invoiceLocation = invoiceResults[0].getValue({
                                 name: 'location'
                             });
 
@@ -252,11 +289,11 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
 
                 Case.setValue({ fieldId: 'status', value: 1 });
 
-                let CaseId = Case.save({ enableSourcing: true, ignoreMandatoryFields: true });
+                var CaseId = Case.save({ enableSourcing: true, ignoreMandatoryFields: true });
                 log.debug('Case Saved', 'Case ID: ' + CaseId);
 
                 // Get Case Number
-                let caseNumberValue = '';
+                var caseNumberValue = '';
                 search.create({
                     type: 'supportcase',
                     filters: [['internalid', 'is', CaseId]],
@@ -266,7 +303,7 @@ define(['N/record', 'N/search', 'N/log', 'N/file', 'N/https', 'N/encode'],
                     return false;
                 });
 
-                let responseObj = {
+                var responseObj = {
                     code: 200,
                     status: "SUCCESS",
                     message: 'Case Created with ID of ' + CaseId + ' Case Number is: ' + caseNumberValue,
