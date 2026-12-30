@@ -26,6 +26,8 @@ define(['N/record', 'N/log'], function (record, log) {
                 return;
             }
 
+            var invoiceDate = context.newRecord.getValue({ fieldId: 'trandate' });
+
             var customerRec = record.load({
                 type: record.Type.CUSTOMER,
                 id: customerId
@@ -43,6 +45,11 @@ define(['N/record', 'N/log'], function (record, log) {
                 toType: record.Type.CUSTOMER_PAYMENT,
                 isDynamic: false
             });
+
+            // Payment date = invoice date (transform defaults it to today)
+            if (invoiceDate) {
+                payment.setValue({ fieldId: 'trandate', value: invoiceDate });
+            }
 
             // Use the Account option (not Undeposited Funds) with the customer's Semnox bank account
             payment.setValue({ fieldId: 'account', value: bankAccount });
