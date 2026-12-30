@@ -54,6 +54,11 @@ define(['N/record', 'N/search', 'N/log'],
             }
         }
 
+        function buildNotFulfilledMessage(soNumber, errorCount) {
+            return 'Sales Order ' + (soNumber || 'N/A') + ' has not been fulfilled. ' +
+                errorCount + ' item(s) have issues. No Item Fulfillment was created.';
+        }
+
         function onRequest(context) {
 
             var currentErrorItem = {
@@ -63,6 +68,17 @@ define(['N/record', 'N/search', 'N/log'],
 
             var soNumber = '';
             var currentStep = 'Init';
+
+            // Collects every item-level error. If it holds anything, the IF is not saved.
+            var lineErrors = [];
+
+            function addLineError(sku, productName, reason, step) {
+                lineErrors.push({
+                    sku: sku || 'N/A',
+                    productName: productName || sku || 'N/A',
+                    reason: reason + ' [Step: ' + step + ']'
+                });
+            }
 
             try {
 
@@ -135,11 +151,21 @@ define(['N/record', 'N/search', 'N/log'],
                         return true;
                     });
 
-                    // log.debug('Item Map', itemNameToIdMap);
-
                 } catch (e) {
                     log.error('Item Mapping Error', getErrorMessage(e));
                     throw e;
+                }
+
+                // Items in the request that do not exist in NetSuite
+                for (var i = 0; i < items.length; i++) {
+                    if (!itemNameToIdMap[items[i].item]) {
+                        addLineError(
+                            items[i].item,
+                            items[i].item,
+                            'Item not found in NetSuite',
+                            'Map Item Names'
+                        );
+                    }
                 }
 
                 // =====================================
@@ -161,7 +187,6 @@ define(['N/record', 'N/search', 'N/log'],
                 }
 
                 var soId = soResult[0].getValue('internalid');
-                // log.debug('Sales Order ID', soId);
 
                 // =====================================
                 // Transform SO → Item Fulfillment
@@ -208,8 +233,6 @@ define(['N/record', 'N/search', 'N/log'],
                     }
                 }
 
-                // log.debug('All Lot Numbers', allLotNumbers);
-
                 // =====================================
                 // Build Item IDs for Lot Search
                 // =====================================
@@ -247,11 +270,8 @@ define(['N/record', 'N/search', 'N/log'],
                     }
 
                     if (itemIds.length) {
-                        lotFilters.push('AND');
-                        lotFilters.push(['item', 'anyof', itemIds]);
+                        lotFilters = [lotFilters, 'AND', ['item', 'anyof', itemIds]];
                     }
-
-                    // log.debug('Lot Filters', JSON.stringify(lotFilters));
 
                     var lotSearch = search.create({
                         type: 'inventorynumber',
@@ -297,16 +317,15 @@ define(['N/record', 'N/search', 'N/log'],
                     });
                 }
 
-                // log.debug('Lot Map', lotMap);
-
                 // =====================================
-                // Process Lines
+                // Process Lines (validate every line, collect all errors)
                 // =====================================
 
                 currentStep = 'Process Lines';
 
+                var matchedJsonIndexes = {};
+
                 var lineCount = ifRecord.getLineCount({ sublistId: 'item' });
-                // log.debug('IF Line Count', lineCount);
 
                 for (var i = 0; i < lineCount; i++) {
 
@@ -327,27 +346,20 @@ define(['N/record', 'N/search', 'N/log'],
                         fieldId: 'location'
                     });
 
-                    // log.debug('Processing Line', {
-                    //     line: i,
-                    //     item: currentItem,
-                    //     location: locationId
-                    // });
-
                     var jsonItem = null;
 
                     for (var j = 0; j < items.length; j++) {
 
                         var mappedItemId = itemNameToIdMap[items[j].item];
 
-                        if (mappedItemId == currentItem) {
+                        if (mappedItemId && mappedItemId == currentItem) {
                             jsonItem = items[j];
+                            matchedJsonIndexes[j] = true;
                             break;
                         }
                     }
 
                     if (!jsonItem) {
-
-                        // log.debug('Skipping Line', 'No matching JSON item');
 
                         ifRecord.setCurrentSublistValue({
                             sublistId: 'item',
@@ -366,145 +378,207 @@ define(['N/record', 'N/search', 'N/log'],
 
                     log.debug('Current Fulfillment Item', currentErrorItem);
 
-                    currentStep = 'Set Fulfill Flag / Quantity (line ' + i + ')';
-
-                    ifRecord.setCurrentSublistValue({
-                        sublistId: 'item',
-                        fieldId: 'itemreceive',
-                        value: true
-                    });
-
-                    ifRecord.setCurrentSublistValue({
-                        sublistId: 'item',
-                        fieldId: 'quantity',
-                        value: jsonItem.quantity
-                    });
-
                     var inventoryList = jsonItem.inventory;
-
-                    if (inventoryList && inventoryList.length) {
-
-                        currentStep = 'Get Inventory Detail Subrecord (line ' + i + ')';
-
-                        var inventoryDetail = ifRecord.getCurrentSublistSubrecord({
-                            sublistId: 'item',
-                            fieldId: 'inventorydetail'
-                        });
-
-                        if (isNullObject(inventoryDetail)) {
-                            throw 'Inventory Detail is not available for item ' + jsonItem.item +
-                            ' | Location: ' + (locationId || 'EMPTY') +
-                            ' | Line Qty: ' + ifRecord.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' }) +
-                            ' | Check that the item is lot-numbered, the SO line is still fulfillable, and the line has a location';
-                        }
-
-                        for (var k = 0; k < inventoryList.length; k++) {
-
-                            var lotNumber = inventoryList[k].receiptinventorynumber;
-
-                            var key = currentItem + '|' + lotNumber + '|' + locationId;
-
-                            var lotInfo = lotMap[key];
-
-                            if (!lotInfo) {
-                                throw 'Lot not valid for item/location: ' + lotNumber;
-                            }
-
-                            var lotInternalId = lotInfo.internalId;
-                            var requestedLotQuantity = parseFloat(inventoryList[k].quantity) || 0;
-
-                            log.debug('Lot Availability Check', {
-                                item: jsonItem.item,
-                                lotNumber: lotNumber,
-                                locationId: locationId,
-                                requestedQuantity: requestedLotQuantity,
-                                availableQuantity: lotInfo.quantityAvailable
-                            });
-
-                            if (requestedLotQuantity > lotInfo.quantityAvailable) {
-                                throw 'Insufficient inventory for Item: ' +
-                                jsonItem.item +
-                                ' | Lot: ' +
-                                lotNumber +
-                                ' | Requested: ' +
-                                requestedLotQuantity +
-                                ' | Available: ' +
-                                lotInfo.quantityAvailable;
-                            }
-
-                            currentStep = 'Assign Lot ' + lotNumber + ' (line ' + i + ')';
-
-                            inventoryDetail.selectNewLine({
-                                sublistId: 'inventoryassignment'
-                            });
-
-                            inventoryDetail.setCurrentSublistValue({
-                                sublistId: 'inventoryassignment',
-                                fieldId: 'issueinventorynumber',
-                                value: lotInternalId
-                            });
-
-                            inventoryDetail.setCurrentSublistValue({
-                                sublistId: 'inventoryassignment',
-                                fieldId: 'quantity',
-                                value: inventoryList[k].quantity
-                            });
-
-                            inventoryDetail.commitLine({
-                                sublistId: 'inventoryassignment'
-                            });
-
-                            // log.debug('Inventory Assigned', lotNumber);
-                        }
-                    }
-
-                    currentStep = 'Commit Item Line ' + i;
 
                     try {
 
-                        log.debug('Before Item Line Commit', {
+                        currentStep = 'Set Fulfill Flag / Quantity (line ' + i + ')';
+
+                        ifRecord.setCurrentSublistValue({
+                            sublistId: 'item',
+                            fieldId: 'itemreceive',
+                            value: true
+                        });
+
+                        ifRecord.setCurrentSublistValue({
+                            sublistId: 'item',
+                            fieldId: 'quantity',
+                            value: jsonItem.quantity
+                        });
+
+                        if (inventoryList && inventoryList.length) {
+
+                            currentStep = 'Get Inventory Detail Subrecord (line ' + i + ')';
+
+                            var inventoryDetail = ifRecord.getCurrentSublistSubrecord({
+                                sublistId: 'item',
+                                fieldId: 'inventorydetail'
+                            });
+
+                            if (isNullObject(inventoryDetail)) {
+                                throw 'Inventory Detail is not available for item ' + jsonItem.item +
+                                ' | Location: ' + (locationId || 'EMPTY') +
+                                ' | Line Qty: ' + ifRecord.getCurrentSublistValue({ sublistId: 'item', fieldId: 'quantity' }) +
+                                ' | Check that the item is lot-numbered, the SO line is still fulfillable, and the line has a location';
+                            }
+
+                            for (var k = 0; k < inventoryList.length; k++) {
+
+                                var lotNumber = inventoryList[k].receiptinventorynumber;
+
+                                var key = currentItem + '|' + lotNumber + '|' + locationId;
+
+                                var lotInfo = lotMap[key];
+
+                                if (!lotInfo) {
+                                    throw 'Lot not valid for item/location: ' + lotNumber;
+                                }
+
+                                var lotInternalId = lotInfo.internalId;
+                                var requestedLotQuantity = parseFloat(inventoryList[k].quantity) || 0;
+
+                                log.debug('Lot Availability Check', {
+                                    item: jsonItem.item,
+                                    lotNumber: lotNumber,
+                                    locationId: locationId,
+                                    requestedQuantity: requestedLotQuantity,
+                                    availableQuantity: lotInfo.quantityAvailable
+                                });
+
+                                if (requestedLotQuantity > lotInfo.quantityAvailable) {
+                                    throw 'Insufficient inventory for Item: ' +
+                                    jsonItem.item +
+                                    ' | Lot: ' +
+                                    lotNumber +
+                                    ' | Requested: ' +
+                                    requestedLotQuantity +
+                                    ' | Available: ' +
+                                    lotInfo.quantityAvailable;
+                                }
+
+                                currentStep = 'Assign Lot ' + lotNumber + ' (line ' + i + ')';
+
+                                inventoryDetail.selectNewLine({
+                                    sublistId: 'inventoryassignment'
+                                });
+
+                                inventoryDetail.setCurrentSublistValue({
+                                    sublistId: 'inventoryassignment',
+                                    fieldId: 'issueinventorynumber',
+                                    value: lotInternalId
+                                });
+
+                                inventoryDetail.setCurrentSublistValue({
+                                    sublistId: 'inventoryassignment',
+                                    fieldId: 'quantity',
+                                    value: inventoryList[k].quantity
+                                });
+
+                                inventoryDetail.commitLine({
+                                    sublistId: 'inventoryassignment'
+                                });
+                            }
+                        }
+
+                        currentStep = 'Commit Item Line ' + i;
+
+                        try {
+
+                            log.debug('Before Item Line Commit', {
+                                line: i,
+                                itemInternalId: currentItem,
+                                item: jsonItem.item,
+                                requestedQuantity: jsonItem.quantity,
+                                locationId: locationId,
+                                inventory: inventoryList
+                            });
+
+                            ifRecord.commitLine({
+                                sublistId: 'item'
+                            });
+
+                            log.debug('Item Line Committed Successfully', {
+                                line: i,
+                                item: jsonItem.item,
+                                quantity: jsonItem.quantity
+                            });
+
+                        } catch (commitError) {
+
+                            log.error('Item Fulfillment Line Commit Error', {
+                                line: i,
+                                itemInternalId: currentItem,
+                                item: jsonItem.item,
+                                requestedQuantity: jsonItem.quantity,
+                                locationId: locationId,
+                                inventory: inventoryList,
+                                errorName: commitError.name,
+                                errorMessage: getErrorMessage(commitError)
+                            });
+
+                            throw 'Unable to fulfill item ' +
+                            jsonItem.item +
+                            ' | Requested Qty: ' +
+                            jsonItem.quantity +
+                            ' | Location: ' +
+                            locationId +
+                            ' | Inventory: ' +
+                            JSON.stringify(inventoryList) +
+                            ' | NetSuite Error: ' +
+                            getErrorMessage(commitError);
+                        }
+
+                    } catch (lineError) {
+
+                        var lineErrorMessage = getErrorMessage(lineError);
+
+                        log.error('Line Validation Error', {
                             line: i,
-                            itemInternalId: currentItem,
-                            item: jsonItem.item,
-                            requestedQuantity: jsonItem.quantity,
-                            locationId: locationId,
-                            inventory: inventoryList
+                            sku: currentErrorItem.sku,
+                            step: currentStep,
+                            errorMessage: lineErrorMessage
                         });
 
-                        ifRecord.commitLine({
-                            sublistId: 'item'
-                        });
+                        addLineError(
+                            currentErrorItem.sku,
+                            currentErrorItem.productName,
+                            lineErrorMessage,
+                            currentStep
+                        );
 
-                        log.debug('Item Line Committed Successfully', {
-                            line: i,
-                            item: jsonItem.item,
-                            quantity: jsonItem.quantity
-                        });
-
-                    } catch (commitError) {
-
-                        log.error('Item Fulfillment Line Commit Error', {
-                            line: i,
-                            itemInternalId: currentItem,
-                            item: jsonItem.item,
-                            requestedQuantity: jsonItem.quantity,
-                            locationId: locationId,
-                            inventory: inventoryList,
-                            errorName: commitError.name,
-                            errorMessage: getErrorMessage(commitError)
-                        });
-
-                        throw 'Unable to fulfill item ' +
-                        jsonItem.item +
-                        ' | Requested Qty: ' +
-                        jsonItem.quantity +
-                        ' | Location: ' +
-                        locationId +
-                        ' | Inventory: ' +
-                        JSON.stringify(inventoryList) +
-                        ' | NetSuite Error: ' +
-                        getErrorMessage(commitError);
+                        // Drop the half-built line so the next lines can still be checked
+                        try {
+                            ifRecord.cancelLine({ sublistId: 'item' });
+                        } catch (cancelError) {
+                            log.error('Cancel Line Error', getErrorMessage(cancelError));
+                        }
                     }
+                }
+
+                // Items in the request that exist in NetSuite but are not on the SO
+                // (or have nothing left to fulfill on it)
+                for (var j = 0; j < items.length; j++) {
+                    if (itemNameToIdMap[items[j].item] && !matchedJsonIndexes[j]) {
+                        addLineError(
+                            items[j].item,
+                            itemDisplayNameMap[items[j].item] || items[j].item,
+                            'Item is not on Sales Order ' + soNumber + ' or has no remaining quantity to fulfill',
+                            'Match Items to Sales Order Lines'
+                        );
+                    }
+                }
+
+                // =====================================
+                // Stop here if any item has an issue
+                // =====================================
+
+                if (lineErrors.length) {
+
+                    log.error({
+                        title: 'Item Fulfillment Not Created',
+                        details: JSON.stringify({
+                            salesOrder: soNumber,
+                            errors: lineErrors
+                        })
+                    });
+
+                    context.response.write(JSON.stringify({
+                        success: false,
+                        salesOrder: soNumber,
+                        message: buildNotFulfilledMessage(soNumber, lineErrors.length),
+                        errors: lineErrors
+                    }));
+                    return;
                 }
 
                 // =====================================
@@ -518,10 +592,9 @@ define(['N/record', 'N/search', 'N/log'],
                     ignoreMandatoryFields: false
                 });
 
-                // log.debug('Item Fulfillment Saved', ifId);
-
                 context.response.write(JSON.stringify({
                     success: true,
+                    salesOrder: soNumber,
                     fulfillmentId: ifId
                 }));
 
@@ -543,13 +616,17 @@ define(['N/record', 'N/search', 'N/log'],
                     details: JSON.stringify(errorDetails)
                 });
 
+                var allErrors = lineErrors.concat([{
+                    sku: errorDetails.sku,
+                    productName: errorDetails.productName,
+                    reason: errorMessage + ' [Step: ' + currentStep + ']'
+                }]);
+
                 context.response.write(JSON.stringify({
                     success: false,
-                    errors: [{
-                        sku: errorDetails.sku,
-                        productName: errorDetails.productName,
-                        reason: errorMessage + ' [Step: ' + currentStep + ']'
-                    }]
+                    salesOrder: soNumber || 'N/A',
+                    message: buildNotFulfilledMessage(soNumber, allErrors.length),
+                    errors: allErrors
                 }));
             }
         }
